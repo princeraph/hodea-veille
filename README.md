@@ -20,5 +20,7 @@ Les outils restent dans Hodea : rien n'est copié ici, rien ne peut dériver.
 ## Le secret
 
 `HODEA_TOKEN` : jeton GitHub à grain fin, limité au dépôt `princeraph/Hodea`,
-permissions **Contents : Read** et **Issues : Read and write**. Il expire :
-noter sa date d'échéance dans `docs/task_plan.md` de Hodea.
+permissions **Contents : Read** et **Issues : Read and write**. **Sans
+date d'expiration**, choix du propriétaire (7 décembre 2026). En cas de doute
+sur une fuite : le révoquer, en créer un autre aux mêmes droits, remplacer le
+secret.
