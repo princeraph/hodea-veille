@@ -25,6 +25,11 @@ on:
     # pause de sept jours ne passe pas entre deux courses.
     - cron: '23 12 * * 1,4'
   workflow_dispatch:
+    inputs:
+      simuler_panne:
+        description: "Essai : faire comme si Supabase ne répondait pas (ouvre l'issue ; le passage normal suivant la referme)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,7 +71,14 @@ jobs:
         run: |
           set +e
           node tools/verifier-supabase.mjs 2>&1 | tee /tmp/veille.txt
-          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          code=${PIPESTATUS[0]}
+          # Prouve que le jeton peut écrire dans Hodea : sans cet essai, le
+          # chemin de l'issue ne tourne que le jour d'une vraie panne.
+          if [ "${{ inputs.simuler_panne }}" = "true" ]; then
+            echo "ESSAI : panne simulée à la main, Supabase n'est pas en cause." | tee -a /tmp/veille.txt
+            code=1
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
         shell: bash
 
       - name: Ouvrir ou mettre à jour l'issue
