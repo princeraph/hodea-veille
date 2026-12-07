@@ -1,0 +1,118 @@
+# Veille Supabase — le projet Hodea répond-il ?
+#
+# POURQUOI CE DÉPÔT EST PUBLIC
+# Les minutes Actions d'un dépôt public sont gratuites ; celles des dépôts
+# privés du propriétaire (2 000/mois, partagées) ont été épuisées en octobre
+# 2026 et ont coupé cette veille cinq semaines. Même modèle qu'ahome-releases
+# et mirei-releases : le travail récurrent tourne ici, le code reste privé.
+#
+# Ce que ce dépôt voit de Hodea : `tools/verifier-supabase.mjs` et
+# `site/parcours.html` — la page est déjà servie publiquement, avec l'adresse
+# du projet et sa clé publique (anon). Rien n'est écrit dans Supabase : une
+# lecture que RLS rend vide.
+#
+# Ce qu'il faut : le secret HODEA_TOKEN (jeton à grain fin, dépôt
+# princeraph/Hodea seulement : Contents lecture, Issues lecture-écriture).
+#
+# COÛT : 0 min du quota privé (dépôt public). ~1 min par passage, 2 par semaine.
+
+name: Veille Supabase
+
+on:
+  schedule:
+    # Lundi et jeudi, 12:23 UTC (~8 h à Montréal). Minute décalée : à :00 tout
+    # le monde déclenche en même temps. Deux fois par semaine, pour qu'une
+    # pause de sept jours ne passe pas entre deux courses.
+    - cron: '23 12 * * 1,4'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Les issues s'ouvrent dans princeraph/Hodea (privé), avec HODEA_TOKEN.
+env:
+  GH_REPO: princeraph/Hodea
+
+defaults:
+  run:
+    working-directory: hodea
+
+jobs:
+  veille:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Le dépôt Hodea est PRIVÉ. On n'en prend que les fichiers que ce contrôle
+      # lit — tous déjà publiés sur le site. `docs/` (protocole, réponses
+      # brutes) n'arrive jamais sur cette machine, ni donc dans ses journaux,
+      # qui sont publics.
+      - uses: actions/checkout@v4
+        with:
+          repository: princeraph/Hodea
+          token: ${{ secrets.HODEA_TOKEN }}
+          path: hodea
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            tools/verifier-supabase.mjs
+            site/parcours.html
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Interroger le projet
+        id: veille
+        continue-on-error: true
+        run: |
+          set +e
+          node tools/verifier-supabase.mjs 2>&1 | tee /tmp/veille.txt
+          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+      - name: Ouvrir ou mettre à jour l'issue
+        if: always() && steps.veille.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ secrets.HODEA_TOKEN }}
+          COURSE: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TITRE="Supabase ne répond pas"
+          {
+            echo "La veille du $(date -u +%F) n'a pas obtenu de réponse de Supabase."
+            echo
+            echo '```'
+            cat /tmp/veille.txt
+            echo '```'
+            echo
+            echo "Tant que ça dure, chaque profil envoyé échoue : le répondant voit le"
+            echo "code de repli, et presque personne ne le copie."
+            echo
+            echo "1. Tableau de bord Supabase → le projet. S'il est marqué « Paused » : Restore."
+            echo "2. Refaire une passation sur le site et envoyer le profil."
+            echo "3. Relancer cette course : princeraph/hodea-veille → Actions → Veille Supabase → Run workflow."
+            echo
+            echo "[Voir la course]($COURSE) · Cette issue se referme d'elle-même au prochain passage vert."
+          } > /tmp/corps.md
+          EXISTANTE=$(gh issue list --state open --search "$TITRE in:title" \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTANTE" ]; then
+            gh issue comment "$EXISTANTE" --body-file /tmp/corps.md
+          else
+            gh issue create --title "$TITRE" --body-file /tmp/corps.md
+          fi
+
+      - name: Refermer l'issue si Supabase répond
+        if: always() && steps.veille.outputs.code == '0'
+        env:
+          GH_TOKEN: ${{ secrets.HODEA_TOKEN }}
+        run: |
+          EXISTANTE=$(gh issue list --state open --search "Supabase ne répond pas in:title" \
+            --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTANTE" ]; then
+            gh issue close "$EXISTANTE" --comment "Supabase répond de nouveau ($(date -u +%F))."
+          fi
+
+      - name: Échouer si Supabase ne répond pas
+        if: always() && steps.veille.outputs.code != '0'
+        run: |
+          echo "Supabase ne répond pas (code ${{ steps.veille.outputs.code }})." >&2
+          exit 1

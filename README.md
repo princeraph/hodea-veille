@@ -1,0 +1,24 @@
+# hodea-veille
+
+Veilles récurrentes de la plateforme Hodea (dépôt privé `princeraph/Hodea`),
+lancées ici parce que les minutes Actions d'un dépôt **public** sont gratuites.
+Même modèle qu'`ahome-releases` et `mirei-releases`.
+
+| Workflow | Quand | Ce qu'il fait |
+|---|---|---|
+| `veille-supabase.yml` | lundi et jeudi, 12:23 UTC | le projet Supabase répond-il ? Issue « Supabase ne répond pas » dans Hodea, refermée au premier passage vert |
+| `fraicheur-preuves.yml` | lundi, 13:17 UTC | échéance des preuves du catalogue ; issue « Preuves à revérifier » dans Hodea |
+
+## Ce qui arrive sur la machine, et donc dans les journaux publics
+
+Une extraction partielle de Hodea, huit fichiers, tous déjà publiés sur le
+site : `data/catalogue.json`, `contenu/journal.json`, `contenu/nouvelles.json`,
+`site/parcours.html`, et quatre outils. Jamais `docs/`.
+
+Les outils restent dans Hodea : rien n'est copié ici, rien ne peut dériver.
+
+## Le secret
+
+`HODEA_TOKEN` : jeton GitHub à grain fin, limité au dépôt `princeraph/Hodea`,
+permissions **Contents : Read** et **Issues : Read and write**. Il expire :
+noter sa date d'échéance dans `docs/task_plan.md` de Hodea.

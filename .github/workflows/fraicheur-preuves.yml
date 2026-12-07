@@ -1,0 +1,194 @@
+# Échéance des preuves du catalogue Hodea
+#
+# Copie publique du contrôle de fraîcheur de princeraph/Hodea (voir
+# veille-supabase.yml pour la raison : minutes gratuites). Il ne lit que le
+# catalogue, le journal, les nouvelles et trois outils — tout ce qu'il
+# imprime (voies, dates, adresses des preuves) est déjà publié sur les fiches.
+# Les vérificateurs d'intégrité ne sont PAS ici : ils lisent tout le dépôt,
+# `docs/` compris, et le crochet pre-push de Hodea les passe avant chaque
+# poussée vers main.
+#
+# COÛT : 0 min du quota privé. ~5 min le lundi en période de préavis, ~1 min sinon.
+
+name: Fraîcheur des preuves
+
+on:
+  schedule:
+    # Tous les lundis à 13:17 UTC (~8 h à Montréal). Minute décalée volontairement :
+    # à :00 tout le monde déclenche en même temps.
+    - cron: '17 13 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GH_REPO: princeraph/Hodea
+
+defaults:
+  run:
+    working-directory: hodea
+
+concurrency:
+  group: fraicheur-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fraicheur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Le dépôt Hodea est PRIVÉ. On n'en prend que les fichiers que ce contrôle
+      # lit — tous déjà publiés sur le site. `docs/` (protocole, réponses
+      # brutes) n'arrive jamais sur cette machine, ni donc dans ses journaux,
+      # qui sont publics.
+      - uses: actions/checkout@v4
+        with:
+          repository: princeraph/Hodea
+          token: ${{ secrets.HODEA_TOKEN }}
+          path: hodea
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            tools/verifier-fraicheur.mjs
+            tools/verifier-cadence.mjs
+            tools/revue-preuves.mjs
+            data/catalogue.json
+            contenu/journal.json
+            contenu/nouvelles.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Aucune dépendance à installer : les vérificateurs n'utilisent que la
+      # bibliothèque standard de Node et les fichiers versionnés du dépôt.
+
+      - name: Rapport de fraîcheur
+        id: rapport
+        run: |
+          node tools/verifier-fraicheur.mjs | tee /tmp/fraicheur.txt
+          {
+            echo 'texte<<FIN'
+            cat /tmp/fraicheur.txt
+            echo FIN
+          } >> "$GITHUB_OUTPUT"
+          echues=$(sed -n 's/.*· \([0-9]\+\) échue(s).*/\1/p' /tmp/fraicheur.txt | head -1)
+          bientot=$(sed -n 's/.*· \([0-9]\+\) dans les 30 jours.*/\1/p' /tmp/fraicheur.txt | head -1)
+          echo "echues=${echues:-0}"   >> "$GITHUB_OUTPUT"
+          echo "bientot=${bientot:-0}" >> "$GITHUB_OUTPUT"
+
+      # La cadence du journal. Ce contrôle N'EST PAS dans l'étape d'intégrité
+      # et n'est pas dans qualite.json : un article en retard ne doit jamais
+      # empêcher de déployer une correction. Il produit un rapport, que l'étape
+      # d'issue reprend — ouvrir une issue est la seule conséquence qui se
+      # justifie pour du contenu qui a vieilli.
+      - name: Cadence du journal
+        id: cadence
+        continue-on-error: true
+        run: |
+          node tools/verifier-cadence.mjs --rapport | tee /tmp/cadence.txt
+          {
+            echo 'texte<<FIN'
+            cat /tmp/cadence.txt
+            echo FIN
+          } >> "$GITHUB_OUTPUT"
+          if grep -q 'flux en retard' /tmp/cadence.txt; then
+            echo "retard=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "retard=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      # `always()` : une cadence en retard ne doit PAS supprimer le préavis
+      # d'échéance — c'est l'échéance qui porte une date.
+      # Quand une échéance approche, on fait le travail de relecture d'avance :
+      # revue-preuves rouvre les preuves et sépare celles que la machine
+      # confirme de celles qu'un humain doit rouvrir dans un navigateur. Le
+      # propriétaire reçoit la liste courte dans l'issue, pas 148 liens.
+      # Rapport seulement : les dates ne bougent qu'après un commit relu.
+      - name: Relecture automatique des preuves
+        if: always() && (steps.rapport.outputs.echues != '0' || steps.rapport.outputs.bientot != '0')
+        continue-on-error: true
+        # Plafond propre à l'étape : le 6 décembre 2026 elle a pris 12 min et
+        # le job entier a été coupé à 10. Coupée ici, elle laisse l'issue
+        # d'échéance s'écrire avec ce qui a été relu.
+        timeout-minutes: 7
+        run: |
+          : > /tmp/revue.txt
+          for classe in trimestrielle semestrielle; do
+            node tools/revue-preuves.mjs "$classe" > "/tmp/revue-$classe.txt" 2>&1 || true
+            {
+              echo "#### $classe"
+              grep -E 'preuve\(s\) rouvertes' "/tmp/revue-$classe.txt" || echo '(relecture impossible)'
+              echo
+              echo 'À rouvrir dans un navigateur :'
+              echo '```'
+              awk '/^### /{h=$0; p=0} /○/{if(!p){print h; p=1} print; getline; print}' "/tmp/revue-$classe.txt"
+              echo '```'
+            } >> /tmp/revue.txt
+          done
+      - name: Ouvrir ou mettre à jour l'issue d'échéance
+        if: always() && (steps.rapport.outputs.echues != '0' || steps.rapport.outputs.bientot != '0' || steps.cadence.outputs.retard == '1')
+        env:
+          GH_TOKEN: ${{ secrets.HODEA_TOKEN }}
+          ECHUES: ${{ steps.rapport.outputs.echues }}
+          BIENTOT: ${{ steps.rapport.outputs.bientot }}
+        run: |
+          TITRE="Preuves à revérifier"
+          # Corps écrit dans un fichier plutôt qu'interpolé dans un argument :
+          # le rapport contient des accolades, des accents et des retours à la
+          # ligne qu'un passage par la ligne de commande abîmerait.
+          {
+            echo "$ECHUES preuve(s) périmée(s), $BIENTOT à échéance sous 30 jours."
+            echo
+            echo '```'
+            cat /tmp/fraicheur.txt
+            echo '```'
+            echo
+            echo '### Relecture automatique'
+            cat /tmp/revue.txt 2>/dev/null || echo '(relecture indisponible)'
+            echo
+            echo '### Cadence du journal'
+            echo '```'
+            cat /tmp/cadence.txt 2>/dev/null || echo '(rapport indisponible)'
+            echo '```'
+            echo
+            echo "**Marche à suivre** — pour chaque voie listée : rouvrir ses preuves,"
+            echo "reporter les chiffres qui ont bougé, porter \`preuve[].verifie_le\` à la"
+            echo "date du jour."
+            echo
+            echo "Ne PAS avancer la date d'une preuve qu'on n'a pas réellement rouverte."
+            echo "Une partie des sources (Upwork, Etsy, Fiverr, Rover, Revenu Québec,"
+            echo "CNESST, Skillshare, Udemy…) refuse les adresses de centre de données :"
+            echo "ces preuves-là demandent une lecture humaine, et un code HTTP 200 ne"
+            echo "suffit pas — vérifier que la page n'est pas un interstitiel anti-robot."
+            echo
+            echo "Une voie dont la preuve est morte — page retirée, barème disparu —"
+            echo "relève de la règle de rétrogradation du README."
+            echo
+            echo "Puis régénérer et revérifier :"
+            echo
+            echo '```'
+            echo "node tools/marquer-salaire-minimum.mjs"
+            echo "node tools/construire-donnees-site.mjs"
+            echo "node tools/construire-graphe.mjs"
+            echo "node tools/verifier-fraicheur.mjs --strict"
+            echo '```'
+            echo
+            echo "_Ouvert automatiquement par princeraph/hodea-veille, .github/workflows/fraicheur-preuves.yml_"
+          } > /tmp/corps.md
+          NUM=$(gh issue list --state open --label fraicheur-preuves \
+                  --json number --jq '.[0].number // empty')
+          if [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --body-file /tmp/corps.md
+            echo "Issue #$NUM mise à jour."
+          else
+            gh label create fraicheur-preuves --description "Échéance des preuves du catalogue" \
+                --color FBCA04 2>/dev/null || true
+            gh issue create --title "$TITRE" --label fraicheur-preuves --body-file /tmp/corps.md
+          fi
+
+      # En dernier : le mode strict fait échouer la construction quand une
+      # preuve est DÉJÀ périmée. Placé après l'ouverture de l'issue pour que
+      # l'alerte parte même quand l'étape échoue.
+      - name: Échouer si une preuve est périmée
+        run: node tools/verifier-fraicheur.mjs --strict
