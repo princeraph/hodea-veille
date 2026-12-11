@@ -14,7 +14,7 @@
 # Ce qu'il faut : le secret HODEA_TOKEN (jeton à grain fin, dépôt
 # princeraph/Hodea seulement : Contents lecture, Issues lecture-écriture).
 #
-# COÛT : 0 min du quota privé (dépôt public). ~1 min par passage, 2 par semaine.
+# COÛT : 0 min du quota privé (dépôt public). ~1 min par passage (~4 min en cas d'échec, trois essais), 2 par semaine.
 
 name: Veille Supabase
 
@@ -45,7 +45,7 @@ defaults:
 jobs:
   veille:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       # Le dépôt Hodea est PRIVÉ. On n'en prend que les fichiers que ce contrôle
       # lit — tous déjà publiés sur le site. `docs/` (protocole, réponses
@@ -70,8 +70,23 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          node tools/verifier-supabase.mjs 2>&1 | tee /tmp/veille.txt
-          code=${PIPESTATUS[0]}
+          # Trois essais à 90 s d'écart avant de conclure à une panne. Le
+          # 11 décembre 2026 (06:00 UTC), les quatre tables ont répondu 526
+          # (erreur de certificat à la passerelle, pas la pause, qui répond
+          # 540) ; à 15:34 tout répondait 200 sans que personne n'ait rien
+          # touché. Une seule lecture ouvrait une issue pour un incident
+          # passager. Une vraie pause dure des jours : 3 min de plus ne coûtent rien.
+          for essai in 1 2 3; do
+            node tools/verifier-supabase.mjs > /tmp/veille.txt 2>&1
+            code=$?
+            echo "--- essai $essai/3 (code $code)"
+            cat /tmp/veille.txt
+            [ "$code" = "0" ] && break
+            [ "$essai" -lt 3 ] && sleep 90
+          done
+          if [ "$code" != "0" ] && [ "$essai" -gt 1 ]; then
+            echo "Échec aux $essai essais, à 90 s d'écart." >> /tmp/veille.txt
+          fi
           # Prouve que le jeton peut écrire dans Hodea : sans cet essai, le
           # chemin de l'issue ne tourne que le jour d'une vraie panne.
           if [ "${{ inputs.simuler_panne }}" = "true" ]; then
