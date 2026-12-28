@@ -15,6 +15,9 @@
 # princeraph/Hodea seulement : Contents lecture, Issues lecture-écriture).
 #
 # COÛT : 0 min du quota privé (dépôt public). ~1 min par passage (~4 min en cas d'échec, trois essais), 2 par semaine.
+#
+# LE POULS : les lectures ne comptent pas comme activité pour Supabase ; la
+# veille écrit aussi une ligne dans la table `pouls` (sql/pouls.sql de Hodea).
 
 name: Veille Supabase
 
@@ -137,6 +140,21 @@ jobs:
           if [ -n "$EXISTANTE" ]; then
             gh issue close "$EXISTANTE" --comment "Supabase répond de nouveau ($(date -u +%F))."
           fi
+
+      # Les lectures ne comptent pas comme activité : le 27 décembre 2026,
+      # Supabase a annoncé la pause malgré des lectures vertes les 21 et 24.
+      # Le pouls écrit une ligne dans `pouls` (sql/pouls.sql de Hodea), une
+      # table qui ne sert qu'à ça. Son échec rend la course rouge sans ouvrir
+      # l'issue « Supabase ne répond pas » : la base répond, c'est le pouls qui
+      # ne passe pas (table absente, droits). Le grep refuse un vert muet : un
+      # outil sans `--pouls` ferait ses lectures et sortirait à 0.
+      - name: Écrire le pouls
+        if: always() && steps.veille.outputs.code == '0'
+        shell: bash
+        run: |
+          set -o pipefail
+          node tools/verifier-supabase.mjs --pouls 2>&1 | tee /tmp/pouls.txt
+          grep -q '^OK *pouls' /tmp/pouls.txt
 
       - name: Échouer si Supabase ne répond pas
         if: always() && steps.veille.outputs.code != '0'

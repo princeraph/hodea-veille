@@ -6,7 +6,7 @@ Même modèle qu'`ahome-releases` et `mirei-releases`.
 
 | Workflow | Quand | Ce qu'il fait |
 |---|---|---|
-| `veille-supabase.yml` | lundi et jeudi, 12:23 UTC | le projet Supabase répond-il ? Trois essais à 90 s d'écart avant de conclure ; issue « Supabase ne répond pas » dans Hodea, refermée au premier passage vert |
+| `veille-supabase.yml` | lundi et jeudi, 12:23 UTC | le projet Supabase répond-il ? Trois essais à 90 s d'écart avant de conclure, puis un pouls écrit dans la table `pouls` (les lectures ne comptent pas comme activité) ; issue « Supabase ne répond pas » dans Hodea, refermée au premier passage vert |
 | `fraicheur-preuves.yml` | lundi, 13:17 UTC | échéance des preuves du catalogue ; issue « Preuves à revérifier » dans Hodea |
 
 ## Ce qui arrive sur la machine, et donc dans les journaux publics
